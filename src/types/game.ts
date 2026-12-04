@@ -115,6 +115,7 @@ export interface RoundOutcome {
 export interface GameHistoryRecord {
   id: string;
   playerName?: string;
+  playerClass?: string;
   dateIso: string;
   mode: GameMode;
   levelsPlayed: LevelNumber[];

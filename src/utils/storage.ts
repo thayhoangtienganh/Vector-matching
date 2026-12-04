@@ -6,6 +6,7 @@ const KEYS = {
   SETTINGS: 'vector_matching_settings_v1',
   HISTORY: 'vector_matching_history_v1',
   PLAYER_NAME: 'vector_matching_player_name_v1',
+  PLAYER_CLASS: 'vector_matching_player_class_v1',
 };
 
 export function loadPlayerName(): string {
@@ -18,7 +19,23 @@ export function loadPlayerName(): string {
 
 export function savePlayerName(name: string): void {
   try {
-    localStorage.setItem(KEYS.PLAYER_NAME, name.slice(0, 40));
+    localStorage.setItem(KEYS.PLAYER_NAME, name.slice(0, 50));
+  } catch {
+    // Ignore
+  }
+}
+
+export function loadPlayerClass(): string {
+  try {
+    return localStorage.getItem(KEYS.PLAYER_CLASS) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function savePlayerClass(className: string): void {
+  try {
+    localStorage.setItem(KEYS.PLAYER_CLASS, className.slice(0, 30));
   } catch {
     // Ignore
   }
@@ -102,8 +119,8 @@ export function loadHistory(): GameHistoryRecord[] {
 }
 
 export function appendHistory(record: GameHistoryRecord): GameHistoryRecord[] {
-  const existing = loadHistory();
-  const next = [record, ...existing].slice(0, 60);
+  const existing = loadHistory().filter((item) => item.id !== record.id);
+  const next = [record, ...existing].slice(0, 100);
   try {
     localStorage.setItem(KEYS.HISTORY, JSON.stringify(next));
   } catch {

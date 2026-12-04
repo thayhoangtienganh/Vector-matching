@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Sliders,
   Trash2,
   Upload,
@@ -103,6 +104,8 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
 }) => {
   const [tab, setTab] = useState<TeacherTab>('bank');
   const [filterLevel, setFilterLevel] = useState<LevelNumber | 'all'>('all');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyClassFilter, setHistoryClassFilter] = useState<string>('all');
   const [editingForm, setEditingForm] = useState<PairFormState | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -280,6 +283,58 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
         activeLevels: [...settings.activeLevels, lvl].sort((a, b) => a - b),
       });
     }
+  };
+
+  const distinctClasses = Array.from(
+    new Set(history.map((h) => (h.playerClass || '').trim()).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
+
+  const filteredHistory = history.filter((rec) => {
+    const recClass = (rec.playerClass || '').trim();
+    if (historyClassFilter !== 'all' && recClass !== historyClassFilter) return false;
+    const q = historySearch.trim().toLowerCase();
+    if (!q) return true;
+    const name = (rec.playerName || rec.winnerTeamName || 'Guest').toLowerCase();
+    return name.includes(q) || recClass.toLowerCase().includes(q);
+  });
+
+  const handleExportHistoryCsv = () => {
+    const header = [
+      'Date',
+      'Student Name',
+      'Class',
+      'Mode',
+      'Levels',
+      'Score',
+      'Correct Pairs',
+      'Mistakes',
+      'Accuracy (%)',
+      'Time (s)',
+      'Stars',
+    ];
+    const escapeCsv = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const rows = filteredHistory.map((rec) => [
+      new Date(rec.dateIso).toLocaleString(),
+      rec.playerName || rec.winnerTeamName || 'Guest',
+      rec.playerClass || '',
+      rec.mode,
+      `L${rec.levelsPlayed.join(', L')}`,
+      rec.totalScore,
+      rec.correctPairs,
+      rec.mistakes,
+      rec.accuracyPercent,
+      rec.timeSeconds,
+      rec.stars,
+    ]);
+    const csv = '\uFEFF' + [header, ...rows].map((r) => r.map(escapeCsv).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `vector-matching-results-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('ok', `Exported ${filteredHistory.length} student records to CSV (Excel)!`);
   };
 
   return (
@@ -702,7 +757,7 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
                 </span>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={onRefreshHistory}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200"
@@ -710,6 +765,15 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
                 <RefreshCw className="w-3.5 h-3.5" />
                 Refresh
               </button>
+              {filteredHistory.length > 0 && (
+                <button
+                  onClick={handleExportHistoryCsv}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export Excel (CSV)
+                </button>
+              )}
               {history.length > 0 && (
                 <button
                   onClick={() => {
@@ -725,9 +789,80 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
             </div>
           </div>
 
+          {/* Search & Class Filter Bar + Quick Summary */}
+          {history.length > 0 && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="p-3 rounded-2xl bg-blue-50 border border-blue-100">
+                  <div className="text-xl font-extrabold text-blue-700">{filteredHistory.length}</div>
+                  <div className="text-[11px] font-bold text-slate-500">Total Plays</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-purple-50 border border-purple-100">
+                  <div className="text-xl font-extrabold text-purple-700">
+                    {
+                      new Set(
+                        filteredHistory.map(
+                          (r) =>
+                            `${(r.playerName || 'Guest').toLowerCase()}|${(r.playerClass || '').toLowerCase()}`
+                        )
+                      ).size
+                    }
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-500">Students</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-emerald-50 border border-emerald-100">
+                  <div className="text-xl font-extrabold text-emerald-700">
+                    {filteredHistory.length > 0
+                      ? `${Math.round(
+                          filteredHistory.reduce((s, r) => s + r.accuracyPercent, 0) /
+                            filteredHistory.length
+                        )}%`
+                      : '0%'}
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-500">Avg Accuracy</div>
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-50 border border-amber-100">
+                  <div className="text-xl font-extrabold text-amber-700">
+                    {filteredHistory.reduce((m, r) => Math.max(m, r.totalScore), 0)}
+                  </div>
+                  <div className="text-[11px] font-bold text-slate-500">Top Score</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Tìm tên học sinh hoặc lớp..."
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 text-sm focus:border-blue-500 focus:outline-none"
+                  />
+                </div>
+                <select
+                  value={historyClassFilter}
+                  onChange={(e) => setHistoryClassFilter(e.target.value)}
+                  className="px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-700 bg-white focus:border-blue-500 focus:outline-none"
+                >
+                  <option value="all">Tất cả các lớp ({history.length})</option>
+                  {distinctClasses.map((cls) => (
+                    <option key={cls} value={cls}>
+                      Lớp {cls}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
           {history.length === 0 ? (
             <div className="p-8 rounded-2xl bg-slate-50 border border-slate-200 text-center text-slate-500 text-sm font-semibold">
               No completed games recorded yet. Play a game to see scores here!
+            </div>
+          ) : filteredHistory.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-slate-50 border border-slate-200 text-center text-slate-500 text-sm font-semibold">
+              Không tìm thấy kết quả phù hợp với bộ lọc.
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -735,7 +870,8 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
                 <thead>
                   <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
                     <th className="py-2.5 pr-3">Date</th>
-                    <th className="py-2.5 px-3">Player</th>
+                    <th className="py-2.5 px-3">Student</th>
+                    <th className="py-2.5 px-3">Class</th>
                     <th className="py-2.5 px-3">Mode</th>
                     <th className="py-2.5 px-3">Levels</th>
                     <th className="py-2.5 px-3">Score</th>
@@ -745,13 +881,22 @@ export const TeacherMode: React.FC<TeacherModeProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {history.map((rec) => (
+                  {filteredHistory.map((rec) => (
                     <tr key={rec.id} className="hover:bg-slate-50">
                       <td className="py-3 pr-3 text-xs text-slate-500 whitespace-nowrap">
                         {new Date(rec.dateIso).toLocaleString()}
                       </td>
                       <td className="py-3 px-3 font-bold text-slate-800 whitespace-nowrap">
                         {rec.playerName || rec.winnerTeamName || 'Guest'}
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        {rec.playerClass ? (
+                          <span className="inline-flex px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            {rec.playerClass}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
                       </td>
                       <td className="py-3 px-3 font-bold capitalize">{rec.mode}</td>
                       <td className="py-3 px-3 text-xs font-semibold text-slate-600">

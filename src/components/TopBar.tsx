@@ -16,9 +16,10 @@ interface TopBarProps {
   currentView: 'home' | 'game' | 'summary' | 'teacher';
   mode?: GameMode;
   playerName: string;
+  playerClass: string;
   soundEnabled: boolean;
   showVietnamese: boolean;
-  onPlayerNameChange: (name: string) => void;
+  onEditStudentInfo: () => void;
   onGoHome: () => void;
   onToggleSound: () => void;
   onToggleVietnamese: () => void;
@@ -29,9 +30,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   currentView,
   mode,
   playerName,
+  playerClass,
   soundEnabled,
   showVietnamese,
-  onPlayerNameChange,
+  onEditStudentInfo,
   onGoHome,
   onToggleSound,
   onToggleVietnamese,
@@ -101,19 +103,26 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {/* Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Compact Player Name input for database play tracking */}
-          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 focus-within:border-blue-400 focus-within:bg-white transition-colors">
-            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              value={playerName}
-              maxLength={32}
-              onChange={(e) => onPlayerNameChange(e.target.value)}
-              placeholder="Player name"
-              aria-label="Player name"
-              className="w-24 lg:w-32 bg-transparent text-xs font-semibold text-slate-700 placeholder:text-slate-400 focus:outline-none"
-            />
-          </div>
+          {/* Student Name & Class Pill (visible on all screen sizes, click to enter/switch student) */}
+          <button
+            type="button"
+            onClick={onEditStudentInfo}
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl text-xs font-bold border transition-colors max-w-[155px] sm:max-w-[220px] ${
+              playerName && playerClass
+                ? 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100'
+                : 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+            }`}
+            title="Click to enter or change student name and class"
+          >
+            <User className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              {playerName && playerClass
+                ? `${playerName} • ${playerClass}`
+                : showVietnamese
+                  ? 'Điền tên & lớp'
+                  : 'Name & Class'}
+            </span>
+          </button>
 
           {currentView !== 'home' && (
             <button

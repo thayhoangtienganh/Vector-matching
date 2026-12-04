@@ -13,10 +13,12 @@ import {
   appendHistory,
   clearHistory,
   loadHistory,
+  loadPlayerClass,
   loadPlayerName,
   loadQuestionBank,
   loadSettings,
   resetQuestionBank,
+  savePlayerClass,
   savePlayerName,
   saveQuestionBank,
   saveSettings,
@@ -41,6 +43,7 @@ import { SummaryScreen } from './components/SummaryScreen';
 import { BattleSetupModal } from './components/BattleSetupModal';
 import { BattleTurnModal } from './components/BattleTurnModal';
 import { TeacherMode } from './components/TeacherMode';
+import { StudentInfoModal } from './components/StudentInfoModal';
 
 type AppView = 'home' | 'game' | 'summary' | 'teacher';
 
@@ -57,6 +60,13 @@ export const App: React.FC = () => {
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [history, setHistory] = useState<GameHistoryRecord[]>(() => loadHistory());
   const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
+  const [playerClass, setPlayerClass] = useState<string>(() => loadPlayerClass());
+  const [showStudentModal, setShowStudentModal] = useState(false);
+  const [pendingStartRequest, setPendingStartRequest] = useState<{
+    mode: GameMode;
+    startFromLevel?: LevelNumber;
+  } | null>(null);
+  const [currentSessionId, setCurrentSessionId] = useState<string>('');
   const [dbStatus, setDbStatus] = useState<DatabaseStatus>({
     connected: false,
     driver: 'local',
@@ -73,11 +83,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     syncHistoryFromDatabase();
   }, [syncHistoryFromDatabase]);
-
-  const handlePlayerNameChange = useCallback((name: string) => {
-    setPlayerName(name);
-    savePlayerName(name);
-  }, []);
 
   const persistGameRecord = useCallback(async (record: GameHistoryRecord) => {
     const localUpdated = appendHistory(record);
@@ -134,7 +139,7 @@ export const App: React.FC = () => {
     clearDatabasePlays().catch(() => {});
   }, []);
 
-  const startSoloGame = useCallback(
+  const launchSoloGameNow = useCallback(
     (chosenMode: GameMode, startFromLevel?: LevelNumber) => {
       const baseQueue: LevelNumber[] =
         settings.activeLevels.length > 0 ? [...settings.activeLevels] : [1, 2, 3, 4];
@@ -160,10 +165,40 @@ export const App: React.FC = () => {
       setCurrentPairs(pairs);
       setSessionOutcomes([]);
       setPendingLevelOutcome(null);
+      setCurrentSessionId(`play-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
       setRoundNonce((n) => n + 1);
       setView('game');
     },
     [bank, settings]
+  );
+
+  const startSoloGame = useCallback(
+    (chosenMode: GameMode, startFromLevel?: LevelNumber) => {
+      if (!playerName.trim() || !playerClass.trim()) {
+        setPendingStartRequest({ mode: chosenMode, startFromLevel });
+        setShowStudentModal(true);
+        return;
+      }
+      launchSoloGameNow(chosenMode, startFromLevel);
+    },
+    [launchSoloGameNow, playerClass, playerName]
+  );
+
+  const handleConfirmStudentInfo = useCallback(
+    (nextName: string, nextClass: string) => {
+      setPlayerName(nextName);
+      setPlayerClass(nextClass);
+      savePlayerName(nextName);
+      savePlayerClass(nextClass);
+      setShowStudentModal(false);
+
+      if (pendingStartRequest) {
+        const req = pendingStartRequest;
+        setPendingStartRequest(null);
+        launchSoloGameNow(req.mode, req.startFromLevel);
+      }
+    },
+    [launchSoloGameNow, pendingStartRequest]
   );
 
   const startBattleGame = useCallback(
@@ -270,6 +305,7 @@ export const App: React.FC = () => {
           const record: GameHistoryRecord = {
             id: `hist-${Date.now()}`,
             playerName: ranked[0]?.name ? `Battle (${ranked[0].name})` : 'Classroom Battle',
+            playerClass: playerClass.trim() || 'Battle',
             dateIso: new Date().toISOString(),
             mode: 'battle',
             levelsPlayed: battle.levels,
@@ -295,35 +331,25 @@ export const App: React.FC = () => {
         return;
       }
 
-      // Solo (Practice / Challenge / Review)
-      setPendingLevelOutcome(outcome);
-    },
-    [battle, mode, persistGameRecord]
-  );
-
-  const handleNextSoloLevel = useCallback(() => {
-    if (!pendingLevelOutcome) return;
-
-    const updatedOutcomes = [...sessionOutcomes, pendingLevelOutcome];
-    setSessionOutcomes(updatedOutcomes);
-    setPendingLevelOutcome(null);
-
-    if (isReviewMode || currentLevelIdx + 1 >= levelQueue.length) {
-      // Save history record for completed solo run
-      const totalScore = updatedOutcomes.reduce((s, o) => s + o.score, 0);
-      const totalCorrect = updatedOutcomes.reduce((s, o) => s + o.correctPairs, 0);
-      const totalMistakes = updatedOutcomes.reduce((s, o) => s + o.mistakes, 0);
-      const totalExpected = updatedOutcomes.reduce((s, o) => s + Math.round(o.maxScore / 10), 0);
-      const totalTime = updatedOutcomes.reduce((s, o) => s + o.timeUsedSeconds, 0);
-      const rating = getStarRating(totalCorrect, totalExpected, totalMistakes, false);
-
+      // Solo (Practice / Challenge / Review): save progress to DB immediately on EVERY completed level
       if (!isReviewMode) {
+        const combinedOutcomes = [...sessionOutcomes, outcome];
+        const totalScore = combinedOutcomes.reduce((s, o) => s + o.score, 0);
+        const totalCorrect = combinedOutcomes.reduce((s, o) => s + o.correctPairs, 0);
+        const totalMistakes = combinedOutcomes.reduce((s, o) => s + o.mistakes, 0);
+        const totalExpected = combinedOutcomes.reduce((s, o) => s + Math.round(o.maxScore / 10), 0);
+        const totalTime = combinedOutcomes.reduce((s, o) => s + o.timeUsedSeconds, 0);
+        const anyTimedOut = combinedOutcomes.some((o) => o.timedOut);
+        const rating = getStarRating(totalCorrect, totalExpected, totalMistakes, anyTimedOut);
+        const levelsCompleted = Array.from(new Set(combinedOutcomes.map((o) => o.level)));
+
         const record: GameHistoryRecord = {
-          id: `hist-${Date.now()}`,
+          id: currentSessionId || `play-${Date.now()}`,
           playerName: playerName.trim() || 'Guest',
+          playerClass: playerClass.trim(),
           dateIso: new Date().toISOString(),
           mode,
-          levelsPlayed: levelQueue,
+          levelsPlayed: levelsCompleted,
           totalScore,
           correctPairs: totalCorrect,
           mistakes: totalMistakes,
@@ -334,6 +360,28 @@ export const App: React.FC = () => {
         persistGameRecord(record);
       }
 
+      setPendingLevelOutcome(outcome);
+    },
+    [
+      battle,
+      currentSessionId,
+      isReviewMode,
+      mode,
+      persistGameRecord,
+      playerClass,
+      playerName,
+      sessionOutcomes,
+    ]
+  );
+
+  const handleNextSoloLevel = useCallback(() => {
+    if (!pendingLevelOutcome) return;
+
+    const updatedOutcomes = [...sessionOutcomes, pendingLevelOutcome];
+    setSessionOutcomes(updatedOutcomes);
+    setPendingLevelOutcome(null);
+
+    if (isReviewMode || currentLevelIdx + 1 >= levelQueue.length) {
       setView('summary');
       return;
     }
@@ -349,10 +397,7 @@ export const App: React.FC = () => {
     currentLevelIdx,
     isReviewMode,
     levelQueue,
-    mode,
     pendingLevelOutcome,
-    persistGameRecord,
-    playerName,
     sessionOutcomes,
     settings,
   ]);
@@ -398,9 +443,13 @@ export const App: React.FC = () => {
         currentView={view}
         mode={view === 'game' ? mode : undefined}
         playerName={playerName}
+        playerClass={playerClass}
         soundEnabled={settings.soundEnabled}
         showVietnamese={settings.showVietnamese}
-        onPlayerNameChange={handlePlayerNameChange}
+        onEditStudentInfo={() => {
+          setPendingStartRequest(null);
+          setShowStudentModal(true);
+        }}
         onGoHome={() => {
           setPendingLevelOutcome(null);
           setPendingBattleTurn(null);
@@ -476,6 +525,20 @@ export const App: React.FC = () => {
       </main>
 
       {/* Modals */}
+      {showStudentModal && (
+        <StudentInfoModal
+          initialName={playerName}
+          initialClass={playerClass}
+          showVietnamese={settings.showVietnamese}
+          isStartingGame={Boolean(pendingStartRequest)}
+          onConfirm={handleConfirmStudentInfo}
+          onClose={() => {
+            setShowStudentModal(false);
+            setPendingStartRequest(null);
+          }}
+        />
+      )}
+
       {showBattleSetup && (
         <BattleSetupModal
           defaultLevels={settings.activeLevels}

@@ -13,6 +13,7 @@ const CREATE_TABLE_SQL = `
 CREATE TABLE IF NOT EXISTS play_sessions (
   id TEXT PRIMARY KEY,
   player_name TEXT NOT NULL DEFAULT 'Guest',
+  player_class TEXT NOT NULL DEFAULT '',
   date_iso TEXT NOT NULL,
   mode TEXT NOT NULL,
   levels_played TEXT NOT NULL,
@@ -67,6 +68,7 @@ function rowToRecord(row) {
   return {
     id: String(row.id),
     playerName: String(row.player_name || 'Guest'),
+    playerClass: String(row.player_class || ''),
     dateIso: String(row.date_iso),
     mode: String(row.mode),
     levelsPlayed,
@@ -94,6 +96,9 @@ export async function initDatabase() {
     });
 
     await pgPool.query(CREATE_TABLE_SQL);
+    await pgPool.query(
+      `ALTER TABLE play_sessions ADD COLUMN IF NOT EXISTS player_class TEXT NOT NULL DEFAULT ''`
+    );
     return { driver: 'postgres', location: 'DATABASE_URL' };
   }
 
@@ -106,6 +111,14 @@ export async function initDatabase() {
     sqliteDb = new SQL.Database();
   }
   sqliteDb.run(CREATE_TABLE_SQL);
+  // Migrate older SQLite tables safely if player_class column is missing
+  const infoRes = sqliteDb.exec('PRAGMA table_info(play_sessions)');
+  const existingCols = new Set(
+    (infoRes[0]?.values || []).map((row) => String(row[1]))
+  );
+  if (!existingCols.has('player_class')) {
+    sqliteDb.run(`ALTER TABLE play_sessions ADD COLUMN player_class TEXT NOT NULL DEFAULT ''`);
+  }
   persistSqliteToDisk();
   return { driver: 'sqlite', location: sqlitePath };
 }
@@ -117,6 +130,7 @@ export function getDatabaseDriver() {
 export async function insertPlaySession(input) {
   const id = String(input.id || `play-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`).slice(0, 80);
   const playerName = String(input.playerName || input.winnerTeamName || 'Guest').trim().slice(0, 60) || 'Guest';
+  const playerClass = String(input.playerClass || '').trim().slice(0, 30);
   const dateIso = String(input.dateIso || new Date().toISOString()).slice(0, 40);
   const mode = ['practice', 'challenge', 'battle'].includes(input.mode) ? input.mode : 'practice';
   const levelsPlayed = Array.isArray(input.levelsPlayed)
@@ -137,12 +151,15 @@ export async function insertPlaySession(input) {
   if (driver === 'postgres' && pgPool) {
     await pgPool.query(
       `INSERT INTO play_sessions (
-        id, player_name, date_iso, mode, levels_played,
+        id, player_name, player_class, date_iso, mode, levels_played,
         total_score, correct_pairs, mistakes, accuracy_percent,
         time_seconds, stars, winner_team_name, team_summary, created_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
       ON CONFLICT (id) DO UPDATE SET
         player_name = EXCLUDED.player_name,
+        player_class = EXCLUDED.player_class,
+        date_iso = EXCLUDED.date_iso,
+        levels_played = EXCLUDED.levels_played,
         total_score = EXCLUDED.total_score,
         correct_pairs = EXCLUDED.correct_pairs,
         mistakes = EXCLUDED.mistakes,
@@ -152,6 +169,7 @@ export async function insertPlaySession(input) {
       [
         id,
         playerName,
+        playerClass,
         dateIso,
         mode,
         levelsJson,
@@ -169,13 +187,14 @@ export async function insertPlaySession(input) {
   } else if (sqliteDb) {
     sqliteDb.run(
       `INSERT OR REPLACE INTO play_sessions (
-        id, player_name, date_iso, mode, levels_played,
+        id, player_name, player_class, date_iso, mode, levels_played,
         total_score, correct_pairs, mistakes, accuracy_percent,
         time_seconds, stars, winner_team_name, team_summary, created_at
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         id,
         playerName,
+        playerClass,
         dateIso,
         mode,
         levelsJson,
@@ -196,6 +215,7 @@ export async function insertPlaySession(input) {
   return rowToRecord({
     id,
     player_name: playerName,
+    player_class: playerClass,
     date_iso: dateIso,
     mode,
     levels_played: levelsJson,

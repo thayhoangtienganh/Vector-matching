@@ -5,6 +5,7 @@
 CREATE TABLE IF NOT EXISTS play_sessions (
   id TEXT PRIMARY KEY,
   player_name TEXT NOT NULL DEFAULT 'Guest',
+  player_class TEXT NOT NULL DEFAULT '',
   date_iso TEXT NOT NULL,
   mode TEXT NOT NULL,
   levels_played TEXT NOT NULL,
@@ -21,3 +22,4 @@ CREATE TABLE IF NOT EXISTS play_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_play_sessions_date_iso ON play_sessions (date_iso DESC);
 CREATE INDEX IF NOT EXISTS idx_play_sessions_player_name ON play_sessions (player_name);
+CREATE INDEX IF NOT EXISTS idx_play_sessions_player_class ON play_sessions (player_class);
