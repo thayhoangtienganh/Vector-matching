@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: vector-matching-math-in-english
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Optional: paste PostgreSQL URL (Supabase / Neon / Render Postgres)
+      # for permanent cloud database storage across restarts:
+      # - key: DATABASE_URL
+      #   sync: false
